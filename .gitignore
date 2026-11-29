@@ -1,0 +1,9 @@
+# built by get_voices.m (about 290 MB each): every member builds their own copy
+results/*.bin
+results/*.mat
+
+# editor and system files
+*.asv
+*.m~
+octave-workspace
+.DS_Store

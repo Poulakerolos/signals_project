@@ -1,6 +1,7 @@
 % plot_q7.m  -  graphs that show what agc_gain, dac_model and adc_model do
 % Put this file in the same folder as agc_gain.m, dac_model.m and adc_model.m
 clear; close all; clc;
+addpath(fullfile(fileparts(fileparts(mfilename('fullpath'))), 'functions'));
 
 sos = [0.5 0.5 0 1 0 0];                               % two-point average filter
 

@@ -1,10 +1,11 @@
 
 clear;
 clc;
+addpath(fullfile(fileparts(fileparts(mfilename('fullpath'))), 'functions'));
 close all;
 
-[A, fsA] = audioread('ResearcherA.wav');
-[B, fsB] = audioread('ResearcherB.wav');
+[A, fsA] = audioread(data_file('ResearcherA.wav'));
+[B, fsB] = audioread(data_file('ResearcherB.wav'));
 
 A = A(:,1);
 B = B(:,1);
@@ -30,7 +31,7 @@ seg = n0:n0+N20-1;
 M = 32;
 Bseg = B(n0-M:n0+N20-1+M);
 
-Blin = linear_interpolation(Bseg, L);
+Blin = my_up(Bseg, L);
 Bsinc = sinc_interp(Bseg, L);
 
 p0 = M*L + 1;
@@ -57,14 +58,14 @@ disp(B(n0:n0+3)');
 
 x = sin(2*pi*10000*(0:99)'/fr);
 
-yl = linear_interpolation(x,L);
+yl = my_up(x,L);
 ys = sinc_interp(x,L);
 
 t = (0:length(yl)-1)'/Fa;
 yt = sin(2*pi*10000*t);
 
 el = abs(yl-yt);
-es = abs(ys-yt);
+es = abs(ys - yt(1:length(ys)));
 
 q0 = 201;
 

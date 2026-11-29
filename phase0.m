@@ -1,14 +1,15 @@
-% Phase 0: Q1 to Q5
+% Phase 0: Q1 to Q6
 clear; 
 close all; 
 clc;
+addpath(fullfile(fileparts(mfilename('fullpath')), 'functions'));
 
 %% Q1: Read both files.
 
-[A, frA] = audioread('ResearcherA.wav');
-[B, frB] = audioread('ResearcherB.wav');
-infoA = audioinfo('ResearcherA.wav');
-infoB = audioinfo('ResearcherB.wav');
+[A, frA] = audioread(data_file('ResearcherA.wav'));
+[B, frB] = audioread(data_file('ResearcherB.wav'));
+infoA = audioinfo(data_file('ResearcherA.wav'));
+infoB = audioinfo(data_file('ResearcherB.wav'));
 
 fprintf('A: fr = %d Hz, %d samples, %d channel(s), %.2f s\n', frA, size(A,1), size(A,2), size(A,1)/frA);
 fprintf('B: fr = %d Hz, %d samples, %d channel(s), %.2f s\n', frB, size(B,1), size(B,2), size(B,1)/frB);
@@ -185,7 +186,7 @@ for i = 1:2
     xlabel('Frequency (Hz)'); ylabel('Magnitude (dB)');
     title(sprintf('%s: spectrum, F_0 = %.1f Hz', names{i}, F0b(i)));
 end
-saveas(gcf, 'Q4_pitch.png');                     % saves the figure in the script's folder
+saveas(gcf, results_file('Q4_pitch.png'));                     % saves the figure in the script's folder
 %% ---------------- Q5: cumulative energy E(f) ----------------
 figure; hold on; grid on;
 h = zeros(1,2);
@@ -218,5 +219,9 @@ plot([4000 4000], [0 100], 'k:');   text(4000, 18, ' 4 kHz');
 xlim([50 fr/2]); ylim([0 100]);
 xlabel('Frequency f (Hz)'); ylabel('E(f) (%)');
 title('Cumulative energy'); legend(h, names, 'Location', 'southeast');
-saveas(gcf, 'Q5_energy.png');
-save('phase0_data.mat', 'A', 'B', 'fr');
+saveas(gcf, results_file('Q5_energy.png'));
+
+%% ---------------- Q6: both voices on the 192 kHz grid ----------------
+% ac: Researcher A, peak 0.9 | sc: Researcher B, peak 0.2 | both on the Fa = 192 kHz grid.
+% The first call builds them (about 1-2 minutes) and saves a copy in results/; later calls read it.
+[ac, sc, fr, Fa] = get_voices();
