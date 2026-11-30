@@ -163,3 +163,176 @@ if listen
     end
 end
 
+
+
+%% ============================================================
+%  Q14: delay at 1 kHz of  reconstruction filter + hold + anti-aliasing filter
+%% ============================================================
+fprintf('\n========== Q14: converter chain delay at 1 kHz ==========\n');
+
+cfg14   = [8000 3400; 16000 fp; 24000 fp];   % [fs fp] of the three configurations of Q12
+types14 = {'butter', 'ellip'};
+f0      = 1000;                                  % test frequency (Hz)
+df      = 5;                                     % half-step for the numerical derivative (Hz)
+w       = 2*pi*[f0-df, f0+df] / Fa;              % rad/sample on the fine grid
+
+D = zeros(size(cfg14,1), 2, 3);                  % [config, type, (filter | hold | total)] in ms
+
+for i = 1:size(cfg14,1)
+    fs  = cfg14(i,1);
+    fpi = cfg14(i,2);
+    tHold = 1/(2*fs);                            % hold: a rectangle of width Ts -> delay Ts/2 at every frequency
+    fprintf('\nfs = %g kHz, fp = %g kHz\n', fs/1000, fpi/1000);
+
+    for t = 1:2
+        % reconstruction and anti-aliasing filter are the same design (spec (4))
+        [sos, n] = design_lowpass(types14{t}, fpi, fs - fpi, Fa);
+
+        % group delay = -dphi/domega: add the phase change of every section
+        % (angle of H(w2)/H(w1), so there is no 2*pi unwrapping problem)
+        dphi = 0;
+        for k = 1:size(sos,1)
+            h    = freqz(sos(k,1:3), sos(k,4:6), w);
+            dphi = dphi + angle(h(2) * conj(h(1)));
+        end
+        tFilt = -dphi / (2*pi*2*df);             % seconds, one filter
+
+        total = 2*tFilt + tHold;
+        D(i,t,:) = 1000 * [tFilt, tHold, total];
+
+        fprintf('  %-6s order %2d | one filter %.4f ms | hold %.4f ms | chain (2 filters + hold) %.4f ms\n', ...
+                types14{t}, n, 1000*tFilt, 1000*tHold, 1000*total);
+    end
+end
+
+figure;
+bar(D(:,:,3)); grid on;
+set(gca, 'XTickLabel', {'8 kHz','16 kHz','24 kHz'});
+xlabel('Converter rate f_s'); ylabel('Chain delay at 1 kHz (ms)');
+title('Reconstruction filter + hold + anti-aliasing filter');
+legend(types14, 'Location', 'best');
+saveas(gcf, results_file('Q14_delay.png'));
+
+%% ============================================================
+%  Q15: AGC, clipping and quantisation (fs = 16 kHz, elliptic AA filter)
+%% ============================================================
+fprintf('\n========== Q15: AGC and resolution ==========\n');
+
+fs  = 16000;
+OSR = Fa / fs;
+aa  = design_lowpass('ellip', fp, fs - fp, Fa);
+x   = adc_model(ac, OSR, aa, Inf, 1);            % reference: no quantiser
+Px  = sum(x.^2);
+
+% gainless quantiser of the project models: G x rounded, clipped, divided by G
+% (same as the third output of dac_model(x,1,[],B,G), written inline so it is fast)
+quant = @(B, G) min(max(round(G*x*2^B/2) * (2/2^B), -1), 1 - 2/2^B) / G;
+snr   = @(xq) 10*log10(Px / sum((xq - x).^2));
+
+pList = [10.^(-1:-1:-6), 0];
+BList = 8:2:16;
+SNR   = zeros(numel(pList), numel(BList));
+Gp    = zeros(size(pList));
+
+for ip = 1:numel(pList)
+    Gp(ip) = agc_gain(x, pList(ip));
+    for ib = 1:numel(BList)
+        SNR(ip,ib) = snr(quant(BList(ib), Gp(ip)));
+    end
+end
+
+fprintf('\nSNR (dB); rows: p, columns: BA = %s\n', mat2str(BList));
+for ip = 1:numel(pList)
+    fprintf('p = %-7g G = %-8.4f ', pList(ip), Gp(ip));
+    fprintf('%8.2f', SNR(ip,:));  fprintf('\n');
+end
+
+% --- SNR against p, one curve per BA (p = 0 is not on a log axis: drawn at 1e-7) ---
+pPlot = pList;  pPlot(pPlot == 0) = 1e-7;
+figure; hold on; grid on;
+for ib = 1:numel(BList)
+    semilogx(pPlot, SNR(:,ib), '-o', 'LineWidth', 1.2, 'DisplayName', sprintf('B_A = %d', BList(ib)));
+end
+set(gca, 'XScale', 'log');
+xlabel('p (last point: p = 0)'); ylabel('SNR (dB)');
+title('SNR against the clipped fraction p'); legend('Location', 'best');
+saveas(gcf, results_file('Q15_SNR_vs_p.png'));
+
+% --- best p for every BA ---
+[bestSNR, ibest] = max(SNR, [], 1);
+fprintf('\nBest p for every BA:\n');
+for ib = 1:numel(BList)
+    fprintf('  BA = %2d: best p = %-7g (SNR = %.2f dB)\n', BList(ib), pList(ibest(ib)), bestSNR(ib));
+end
+
+% --- choice of p and of the minimum BA: first BA whose best p reaches 60 dB ---
+ibA = find(bestSNR >= 60, 1);
+pChosen = pList(ibest(ibA));                     % <- overwrite by hand if you prefer another p
+GChosen = agc_gain(x, pChosen);
+% minimum BA at the chosen p, searched on a fine list
+BAll = 4:16;
+SNRb = zeros(size(BAll));
+for ib = 1:numel(BAll)
+    SNRb(ib) = snr(quant(BAll(ib), GChosen));
+end
+BA = BAll(find(SNRb >= 60, 1));
+fprintf('\nChosen p = %g (G = %.4f);  minimum BA with SNR >= 60 dB: %d bits (SNR = %.2f dB)\n', ...
+        pChosen, GChosen, BA, SNRb(BAll == BA));
+
+figure; hold on; grid on;
+plot(BAll, SNRb, '-o', 'LineWidth', 1.5);
+plot(BAll, 6.02*BAll + 1.76, '--s', 'LineWidth', 1.5);
+plot([BAll(1) BAll(end)], [60 60], 'r:');
+xlabel('B_A (bits)'); ylabel('SNR (dB)');
+title(sprintf('SNR against B_A for p = %g', pChosen));
+legend('measured (clipping + quantisation)', '6.02 B_A + 1.76 dB', '60 dB', 'Location', 'northwest');
+saveas(gcf, results_file('Q15_SNR_vs_BA.png'));
+
+% --- DAC: same analysis; it quantises the floating-point far-end signal x[n] ---
+SNRd = zeros(size(BAll));
+for ib = 1:numel(BAll)
+    SNRd(ib) = snr(quant(BAll(ib), GChosen));    % same quantiser as dac_model(x,1,[],B,G)
+end
+BD = BAll(find(SNRd >= 60, 1));
+fprintf('Minimum BD with SNR >= 60 dB: %d bits (SNR = %.2f dB)\n', BD, SNRd(BAll == BD));
+
+%% ---------------- listening (15 s excerpt of Researcher A, 60 s to 75 s) ----------------
+listen = false;                                  % true = play the signals
+ex = (60*fs + 1) : (75*fs);
+
+G1    = agc_gain(x, 0.01);                       % 1 % of the samples clipped
+x1    = quant(BA, G1);          x1 = x1(ex);
+xSel  = quant(BA, GChosen);     xSel = xSel(ex);
+x8    = quant(8, GChosen);      x8 = x8(ex);
+x4    = quant(4, GChosen);      x4 = x4(ex);
+e4    = x4 - x(ex);                              % 4-bit error alone
+
+audiowrite(results_file('Q15_clip1pct.wav'),  x1,   fs);
+audiowrite(results_file('Q15_pchosen.wav'),   xSel, fs);
+audiowrite(results_file('Q15_8bit.wav'),      x8,   fs);
+audiowrite(results_file('Q15_4bit.wav'),      x4,   fs);
+audiowrite(results_file('Q15_4bit_error.wav'), e4 / max(abs(e4)) * 0.9, fs);   % scaled up to be audible
+
+if listen
+    for s = {x1, xSel, x8, x4, e4/max(abs(e4))*0.9}
+        sound(s{1}, fs);  pause(15 + 1);
+    end
+end
+
+% --- is the 4-bit error noise-like?  correlation with the signal and spectrum ---
+xe = x(ex);
+rho = corr(e4, xe);
+fprintf('\n4-bit error: correlation with the signal = %.3f, error power = %.1f dB re signal\n', ...
+        rho, 10*log10(sum(e4.^2)/sum(xe.^2)));
+[fq, Pe] = psd_welch(e4, fs, 1024);
+[~,  Ps] = psd_welch(xe, fs, 1024);
+figure; hold on; grid on;
+plot(fq/1000, 10*log10(Ps + 1e-30), 'b');
+plot(fq/1000, 10*log10(Pe + 1e-30), 'r');
+xlabel('Frequency (kHz)'); ylabel('PSD (dB)');
+title('Signal and 4-bit quantisation error'); legend('signal', '4-bit error');
+saveas(gcf, results_file('Q15_4bit_error_psd.png'));
+
+%% ---------------- summary ----------------
+fprintf('\n===== Q15 summary =====\n');
+fprintf('p = %g, G = %.4f, BA = %d bits, BD = %d bits\n', pChosen, GChosen, BA, BD);
