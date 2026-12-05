@@ -141,7 +141,7 @@ save(fullfile(root, 'results', 'phase4_baseline.mat'), ...
 
 %% ================= Q33: four estimators - misalignment and run time =================
 % Uses Q32 baseline signals (xq, d, hTrue, N, M) directly so results align with Q32.
-% Note: No plotting code is included in Q33 or Q34; arrays remain in the workspace.
+% Q33 and Q34 figures are generated below and saved in results/.
 ENR_base_dB = 30;
 rms_train   = 0.25;
 misalign_dB = @(h_ref, h_est) 10 * log10(sum((h_ref(:) - h_est(:)).^2) / sum(h_ref(:).^2));
@@ -235,6 +235,22 @@ fprintf('  LS theory (N/(M-N)/ENR)            : %.2f dB  (measured: %.2f dB)\n',
 fprintf('  Cross-corr theory ((N/M)*(1+1/ENR)): %.2f dB  (measured: %.2f dB)\n', ...
     M_theory_xcorr_q33_dB, M_xcorr_dB);
 
+% Q33 optional figure from the report: true channel, cross-correlation
+% estimate, and tap-by-tap estimation error.
+figQ33 = figure('Name', 'Q33 - Cross-correlation channel estimate', 'Color', 'w');
+tapIndex = 0:N-1;
+subplot(2,1,1);
+plot(tapIndex, hTrue, 'LineWidth', 1.1); hold on; grid on;
+plot(tapIndex, h_xcorr_fft, '--', 'LineWidth', 1.0);
+xlabel('Tap index, k'); ylabel('Amplitude');
+title(sprintf('Q33: True channel vs. cross-correlation estimate (misalignment = %.2f dB)', M_xcorr_dB));
+legend('True channel h[k]', 'Cross-correlation estimate', 'Location', 'best');
+subplot(2,1,2);
+plot(tapIndex, hTrue - h_xcorr_fft, 'LineWidth', 1.0); grid on;
+xlabel('Tap index, k'); ylabel('Estimation error');
+title('Tap-by-tap estimation error: h[k] - h_{xcorr}[k]');
+exportgraphics(figQ33, fullfile(root, 'results', 'Q33_cross_correlation_estimate.png'), 'Resolution', 300);
+
 %% ================= Q34: misalignment against M/N and against ENR =================
 % ---- Part A: Misalignment vs M/N (from 1.1 to 32) at baseline ENR = 30 dB ----
 fprintf('\n================================================================\n');
@@ -296,7 +312,38 @@ for i = 1:nRatios
         M_MP_MN_dB(i), M_asymp_MN_dB(i), M_trace_pred_dB(i), condX_MN(i));
 end
 
+% Q34 Figure 1: measured mean/median, finite-sample and asymptotic
+% predictions, plus the condition number on a logarithmic right axis.
+figQ34A = figure('Name', 'Q34 Figure 1 - Misalignment vs M/N', 'Color', 'w');
+ yyaxis left;
+plot(ratios, M_meas_MN_dB, 'o-', 'LineWidth', 1.4, 'MarkerSize', 5); hold on; grid on;
+plot(ratios, M_med_MN_dB, 's--', 'LineWidth', 1.1, 'MarkerSize', 4);
+plot(ratios, M_MP_MN_dB, 'k-', 'LineWidth', 1.3);
+plot(ratios, M_asymp_MN_dB, 'k:', 'LineWidth', 1.3);
+plot(ratios, M_trace_pred_dB, 'd-.', 'LineWidth', 1.0, 'MarkerSize', 4);
+ylabel('Misalignment (dB)');
+xlabel('M/N');
+title('Q34 Figure 1: Misalignment vs. M/N at ENR = 30 dB');
+ yyaxis right;
+semilogy(ratios, condX_MN, '^-', 'LineWidth', 1.1, 'MarkerSize', 4);
+ylabel('Condition number, \kappa(X)');
+grid on;
+legend('Measured mean', 'Measured median', 'Finite-sample prediction N/(M-N)/ENR', ...
+       'Asymptotic prediction N/M/ENR', 'Trace prediction (trial 1)', ...
+       'Condition number \kappa(X)', 'Location', 'best');
+exportgraphics(figQ34A, fullfile(root, 'results', 'Q34_Figure1_misalignment_vs_MN.png'), 'Resolution', 300);
+
 % ---- Part B: Misalignment vs ENR (at baseline M = 32000) ----
+% Optimizations:
+%   1) Filter the fixed echo and unit-noise signals only once per trial.
+%   2) Build X and factorize X'*X only once per trial.
+%   3) Compute X'*d using FFT cross-correlation for each ENR value.
+%      This is algebraically the same right-hand side as the LS normal equations.
+%   4) Reuse the Cholesky factor for all ENR values in that trial.
+%
+% The estimator remains least squares. The normal-equation route is suitable
+% here because Q33 showed that X is well-conditioned at this M/N ratio.
+
 fprintf('\n================================================================\n');
 fprintf('Q34 Part B: Misalignment vs ENR (M = %d, N = %d, M/N = %.2f)\n', ...
     M, N, M / N);
@@ -310,22 +357,100 @@ nTrialsENR       = 5;
 mis_ENR_lin       = zeros(nENR, nTrialsENR);
 mis_ENR_trials_dB = zeros(nENR, nTrialsENR);
 
+% Only the first M ADC output samples are used. For a causal filter, these
+% depend only on the fine-grid input through this final downsampled index.
+lastFineIndex = (M - 1) * OSR + 1;
+downsampleIdx = 1:OSR:lastFineIndex;
+assert(numel(downsampleIdx) == M, 'Unexpected ADC downsampling length.');
+
+% FFT length sufficient for linear (not circular) cross-correlation.
+Lfft_q34 = 2^nextpow2(M + N - 1);
+
 for tr = 1:nTrialsENR
+    fprintf('\nQ34 Part B: trial %d/%d -- preparing reusable calculations...\n', ...
+        tr, nTrialsENR);
     rng(200 + tr);
     x_raw = rms_train * randn(M, 1);
     [xc, ~, x_ref] = dac_model(x_raw, OSR, P2.rec, P2.BD, P2.GD);
+    x_ref = x_ref(:);
     mc_echo = conv(xc(:), hcs(:), 'full');
     v_unit  = randn(size(mc_echo));
 
+    % Apply the linear anti-alias filter separately to the fixed echo and
+    % unit-noise components. Their filtered versions can then be combined
+    % for every ENR without rerunning the filter.
+    if isempty(P2.aa)
+        echo_filt = mc_echo(1:lastFineIndex);
+        noise_filt = v_unit(1:lastFineIndex);
+    else
+        echo_filt = sosfilt(P2.aa, mc_echo(1:lastFineIndex));
+        noise_filt = sosfilt(P2.aa, v_unit(1:lastFineIndex));
+    end
+    echo_ds  = echo_filt(downsampleIdx);
+    noise_ds = noise_filt(downsampleIdx);
+
+    % Construct the regression matrix and its normal-equation factorization
+    % once. X is M-by-N; after this step it is no longer needed.
+    X_q34 = toeplitz(x_ref, [x_ref(1), zeros(1, N-1)]);
+    G_q34 = X_q34' * X_q34;
+    G_q34 = (G_q34 + G_q34') / 2;  % remove round-off asymmetry
+    [R_q34, cholFlag] = chol(G_q34);
+    clear X_q34 G_q34;
+    if cholFlag ~= 0
+        error('phase4:Q34CholeskyFailed', ...
+            'X''*X was not positive definite in trial %d; cannot reuse Cholesky factor.', tr);
+    end
+
+    % Precompute the FFT of x_ref. The first N samples of this circular
+    % correlation (with Lfft >= M+N-1) equal X''*d for the causal Toeplitz X.
+    Xfft_q34 = fft(x_ref, Lfft_q34);
+
     for i = 1:nENR
         sigma_v_i = sigma_v_from_enr(ENR_dB_list(i));
-        d_full    = adc_model(mc_echo + sigma_v_i * v_unit, OSR, P2.aa, P2.BA, P2.GA);
-        h_hat     = ls_channel(x_ref, d_full(1:M), N, 0);
+
+        % Same ADC operations as adc_model: add components, downsample,
+        % then quantize. The filter itself was already applied above.
+        d_pre = echo_ds + sigma_v_i * noise_ds;
+        if ~isinf(P2.BA)
+            q_adc = 2 / 2^P2.BA;
+            v_adc = round(P2.GA * d_pre / q_adc) * q_adc;
+            v_adc = min(max(v_adc, -1), 1 - q_adc);
+            d_used = v_adc / P2.GA;
+        else
+            d_used = d_pre;
+        end
+
+        % Compute X''*d efficiently using FFT cross-correlation, then solve
+        % (X''*X)h = X''*d using the Cholesky factor reused across ENR values.
+        corr_q34 = real(ifft(fft(d_used, Lfft_q34) .* conj(Xfft_q34)));
+        rhs_q34 = corr_q34(1:N);
+        h_hat = R_q34 \ (R_q34' \ rhs_q34);
+
+        % One-time numerical checks against the original ADC and LS functions.
+        if tr == 1 && i == 1
+            d_reference = adc_model(mc_echo + sigma_v_i * v_unit, ...
+                                    OSR, P2.aa, P2.BA, P2.GA);
+            adc_diff = max(abs(d_reference(1:M) - d_used));
+            h_reference = ls_channel(x_ref, d_used, N, 0);
+            ls_diff = max(abs(h_reference(:) - h_hat(:)));
+            fprintf('  Validation: max ADC difference = %.3g; max LS difference = %.3g\n', ...
+                adc_diff, ls_diff);
+            if adc_diff > 1e-10
+                warning('phase4:ADCOptimizationDifference', ...
+                    'Optimized ADC path differs from adc_model by %.3g.', adc_diff);
+            end
+            if ls_diff > 1e-8 * max(1, norm(h_reference, inf))
+                warning('phase4:LSOptimizationDifference', ...
+                    'Optimized LS solution differs from ls_channel by %.3g.', ls_diff);
+            end
+        end
 
         rel_err_lin              = sum((hTrue - h_hat).^2) / sum(hTrue.^2);
         mis_ENR_lin(i, tr)       = rel_err_lin;
         mis_ENR_trials_dB(i, tr) = 10 * log10(rel_err_lin);
     end
+
+    fprintf('  Trial %d/%d completed.\n', tr, nTrialsENR);
 end
 
 M_meas_ENR_dB  = 10 * log10(mean(mis_ENR_lin, 2));
@@ -343,6 +468,19 @@ for i = 1:nENR
         M_MP_ENR_dB(i), M_asymp_ENR_dB(i), M_meas_ENR_dB(i) - M_MP_ENR_dB(i));
 end
 
+% Q34 Figure 2: measured mean/median against ENR and both analytical curves.
+figQ34B = figure('Name', 'Q34 Figure 2 - Misalignment vs ENR', 'Color', 'w');
+plot(ENR_dB_list, M_meas_ENR_dB, 'o-', 'LineWidth', 1.4, 'MarkerSize', 5); hold on; grid on;
+plot(ENR_dB_list, M_med_ENR_dB, 's--', 'LineWidth', 1.1, 'MarkerSize', 4);
+plot(ENR_dB_list, M_MP_ENR_dB, 'k-', 'LineWidth', 1.3);
+plot(ENR_dB_list, M_asymp_ENR_dB, 'k:', 'LineWidth', 1.3);
+xlabel('ENR (dB)'); ylabel('Misalignment (dB)');
+title(sprintf('Q34 Figure 2: Misalignment vs. ENR (M = %d, N = %d)', M, N));
+legend('Measured mean', 'Measured median', 'Finite-sample prediction N/(M-N)/ENR', ...
+       'Asymptotic prediction N/M/ENR', 'Location', 'best');
+exportgraphics(figQ34B, fullfile(root, 'results', 'Q34_Figure2_misalignment_vs_ENR.png'), 'Resolution', 300);
+
+fprintf('\nSaved Q33 and Q34 figures in: %s\n', fullfile(root, 'results'));
 fprintf('\nPhase 4 Q31-Q34 completed.\n');
 
 %% ================= local functions =================
@@ -354,7 +492,7 @@ end
 
 function H = sos_resp(sos, f, Fa)
 % complex frequency response of a filter in sos form that runs on the fine grid
-    w = 2*pi*f(:)/Fa;
+    w = 2*pi*f(:)/Fa;          
     H = ones(size(w));
     for k = 1:size(sos, 1)
         H = H .* freqz(sos(k,1:3), sos(k,4:6), w);
