@@ -3,8 +3,10 @@
 %        data/room_B.txt, and your functions: get_voices, sound_system, dac_model, adc_model,
 %        agc_gain, ls_channel.
 clear; close all; clc;
+pkg load signal
 root = fileparts(mfilename('fullpath'));
 addpath(fullfile(root, 'functions'));
+if ~exist(fullfile(root, 'results'), 'dir'), mkdir(fullfile(root, 'results')); end
 
 %% ================= Set-up =================
 S  = load(fullfile(root, 'results', 'phase3_channel.mat'));    % P, hc, fs, Fa, OSR
@@ -187,6 +189,168 @@ audiowrite(fullfile(root, 'results', 'Phase5_microphone.wav'), d*pk,    fs);
 audiowrite(fullfile(root, 'results', 'Phase5_canceller.wav'),  e*pk,    fs);
 save(fullfile(root, 'results', 'phase5_conversation.mat'), ...
      'xq', 'd', 'e', 'e2', 'y', 'yhat', 'yhat2', 'hA', 'hB', 'hHatA', 'hHatB', 's', 'seg', 'fs', 'N');
+
+
+
+%% ================= Q41: ERLE vs model length N (T60 = 300 ms) =================
+% This experiment uses a separately generated room and ideal converters.
+fs41 = 16000;  Fa41 = 192000;  OSR41 = Fa41/fs41;  fp41 = 7200;
+[sos41, ~] = design_lowpass('ellip', fp41, fs41-fp41, Fa41);
+P41.OSR = OSR41;  P41.rec = sos41;  P41.aa = sos41;
+P41.BD = Inf;  P41.BA = Inf;  P41.GD = 1;  P41.GA = 1;
+
+% Generate the room impulse response.
+rng(7);
+dist41 = 0.5;  T60 = 0.30;  Tmax = 0.40;  K = 5000;
+c = 343;  t0 = dist41/c;
+tau = t0 + [0 2.4 4.4 7.0]*1e-3;
+a = [1 0.55 -0.40 0.32];
+tl_room = t0 + 0.010 + (Tmax - t0 - 0.010)*rand(1, K);
+al = 0.18*randn(1, K).*exp(-(tl_room - t0)/(T60/(3*log(10))));
+tau = [tau tl_room];  a = [a al];
+hc41 = accumarray(round(tau(:)*Fa41)+1, a(:));
+
+% Obtain the long true channel.
+Nh = 8192;
+dh = sound_system([1; zeros(Nh-1,1)], hc41, [], 0, P41);
+h_true = dh(1:Nh);
+
+% Training and independent test signals.
+M41 = round(1.5*fs41);
+rng(1);
+x41 = randn(M41,1);
+x41 = 0.25*x41/sqrt(mean(x41.^2));
+rng(2);
+xt41 = randn(32000,1);
+xt41 = 0.25*xt41/sqrt(mean(xt41.^2));
+
+d41 = sound_system(x41, hc41, [], 0, P41);
+d41 = d41(1:M41);
+dt41 = sound_system(xt41, hc41, [], 0, P41);
+dt41 = dt41(1:length(xt41));
+erle41 = @(dd, xx, hh) 10*log10(sum(dd.^2)/sum((dd-filter(hh,1,xx)).^2));
+
+% Compare measured ERLE, truncated true-channel ERLE, and theoretical estimates.
+Ns41 = [128 256 512 1024 2048];
+res41 = zeros(numel(Ns41), 4);
+fprintf('\nQ41: ERLE versus model length (T60 = 300 ms)\n');
+fprintf('    N   memory(ms)  measured  truncated-true-h  60N/(fs*T60)  formula-estimation\n');
+for i = 1:numel(Ns41)
+    N41 = Ns41(i);
+    hh = ls_channel(x41, d41, N41, 0);
+    e_meas = erle41(dt41, xt41, hh);
+    e_trunc = erle41(dt41, xt41, h_true(1:N41));
+    e_form = 60*N41/(fs41*T60);
+    e_th = e_form - 10*log10(1 + N41/(M41-N41-1));
+    res41(i,:) = [e_meas, e_trunc, e_form, e_th];
+    fprintf('%5d   %9.0f   %8.1f   %15.1f   %12.1f   %17.1f\n', ...
+        N41, N41/fs41*1000, res41(i,1), res41(i,2), res41(i,3), res41(i,4));
+end
+
+figure; hold on; grid on;
+plot(Ns41, res41(:,1), 'ro-', 'LineWidth', 1.5);
+plot(Ns41, res41(:,2), 'bs--', 'LineWidth', 1.2);
+plot(Ns41, res41(:,4), 'k:', 'LineWidth', 1.5);
+set(gca, 'XScale', 'log', 'XTick', Ns41);
+xlabel('Model length N (taps)');
+ylabel('ERLE on new white noise (dB)');
+title('Q41: ERLE vs model length, T_{60} = 300 ms');
+legend('measured (LS estimate)', 'truncated true h', 'formula', 'Location', 'northwest');
+print(fullfile(root, 'results', 'Q41_erle_vs_N.png'), '-dpng', '-r200');
+
+%% ================= Q42: ERLE vs ADC resolution =================
+% This experiment reuses the room-A calibration methodology from Q35.
+fs42 = 16000;  Fa42 = 192000;  OSR42 = Fa42/fs42;  fp42 = 7200;
+N42 = 1024;  M42 = 32000;
+
+[sos42, ~] = design_lowpass('ellip', fp42, fs42-fp42, Fa42);
+P42.OSR = OSR42;  P42.rec = sos42;  P42.aa = sos42;
+P42.BD = Inf;  P42.BA = Inf;  P42.GD = 1;  P42.GA = 1;
+
+R42 = load(fullfile(root, 'data', 'room_A.txt'));
+tau42 = R42(:,1);  a42 = R42(:,2);
+hcA42 = accumarray(round(tau42*Fa42)+1, a42);
+
+rng(1);
+w42 = randn(M42,1);
+w42 = 0.25*w42/sqrt(mean(w42.^2));
+sk42 = 1001:M42;
+d042 = sound_system(w42, hcA42, [], 0, P42);
+d042 = d042(1:M42);
+k42 = 10^(-6/20)*sqrt(mean(w42(sk42).^2)/mean(d042(sk42).^2));
+hcs42 = k42*hcA42;
+d142 = sound_system(w42, hcs42, [], 0, P42);
+d142 = d142(1:M42);
+GD42 = agc_gain(w42, 0);
+GA42 = agc_gain(d142, 0);
+Py42 = mean(d142(sk42).^2);
+
+rng(3);
+vt42 = sound_system(zeros(20000,1), hcs42, [], 1, P42);
+Pv142 = mean(vt42(2000:end).^2);
+sigma_v42 = sqrt(Py42/1000/Pv142);
+fprintf('\nQ42 calibration: k = %.4f, GD = %.4f, GA = %.4f, sigma_v = %.5f\n', ...
+    k42, GD42, GA42, sigma_v42);
+
+% Use the same training and test signals for every ADC resolution.
+rng(12);
+x42 = randn(M42,1);
+x42 = 0.25*x42/sqrt(mean(x42.^2));
+rng(99);
+xt42 = randn(M42,1);
+xt42 = 0.25*xt42/sqrt(mean(xt42.^2));
+erle42 = @(dd, xx, hh) 10*log10(sum(dd.^2)/sum((dd-filter(hh,1,xx)).^2));
+
+Bs42 = 4:16;
+sig42 = [sigma_v42, 0];
+res42 = zeros(numel(Bs42), 2);
+prd42 = zeros(numel(Bs42), 2);
+
+for j = 1:2
+    Pv42 = sig42(j)^2*Pv142;
+    for i = 1:numel(Bs42)
+        B42 = Bs42(i);
+        Ptemp = P42;
+        Ptemp.GD = GD42;  Ptemp.GA = GA42;
+        Ptemp.BD = 14;  Ptemp.BA = B42;
+
+        rng(21);
+        d42 = sound_system(x42, hcs42, [], sig42(j), Ptemp);
+        d42 = d42(1:M42);
+        rng(22);
+        dt42 = sound_system(xt42, hcs42, [], sig42(j), Ptemp);
+        dt42 = dt42(1:M42);
+
+        hh42 = ls_channel(x42, d42, N42, 0);
+        res42(i,j) = erle42(dt42, xt42, hh42);
+        Pq42 = ((2/2^B42)/GA42)^2/12;
+        prd42(i,j) = 10*log10((Py42+Pv42+Pq42)/ ...
+            ((Pv42+Pq42)*(1+N42/(M42-N42-1))));
+    end
+end
+
+fprintf('\nQ42: ERLE versus ADC resolution\n');
+fprintf(' BA  measured(with noise)  predicted   measured(no noise)  predicted\n');
+for i = 1:numel(Bs42)
+    fprintf('%3d  %18.1f  %10.1f  %18.1f  %9.1f\n', ...
+        Bs42(i), res42(i,1), prd42(i,1), res42(i,2), prd42(i,2));
+end
+
+figure; hold on; grid on;
+plot(Bs42, res42(:,1), 'ro-', 'LineWidth', 1.5);
+plot(Bs42, prd42(:,1), 'r:', 'LineWidth', 1.2);
+plot(Bs42, res42(:,2), 'bs-', 'LineWidth', 1.5);
+plot(Bs42, prd42(:,2), 'b:', 'LineWidth', 1.2);
+yl = ylim;
+plot([14 14], yl, 'k--');
+xlabel('ADC resolution B_A (bits)');
+ylabel('ERLE on new white noise (dB)');
+title('Q42: ERLE vs ADC resolution');
+legend('measured, ENR = 30 dB', 'predicted', ...
+    'measured, no mic noise', 'predicted', ...
+    'B_A = 14 (baseline)', 'Location', 'northwest');
+print(fullfile(root, 'results', 'Q42_erle_vs_BA.png'), '-dpng', '-r200');
+
 
 %% ================= local functions =================
 function h = measure_h(Nh, hc, P)
