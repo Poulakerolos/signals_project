@@ -1,0 +1,152 @@
+
+========== Q7: converter model test vectors ==========
+PASS  dac: xc (no filter)
+PASS  dac: xs (no filter)
+PASS  dac: xc (with sos)
+PASS  dac: xq (3 bits, G = 1.5)
+PASS  adc: no filter, no quantiser
+PASS  adc: no filter, 3 bits
+PASS  adc: sos, no quantiser
+PASS  adc: sos, 4 bits
+PASS  adc: no filter, 3 bits, G=2
+PASS  agc_gain
+
+========== Q8: sampling and aliasing of tones ==========
+Same-phase comparisons (maximum absolute difference):
+  1 kHz vs 7 kHz: 2.554e-12
+  1 kHz vs 9 kHz: 1.786e-12
+  3 kHz vs 5 kHz: 1.731e-12
+Different phase (phi = pi/3): 1 vs 9 kHz = 2.231e-12; 1 vs 7 kHz = 8.660e-01
+Alias frequencies in [0, fs/2] (kHz): [1 3 3 1 1]
+f0 = 1000 Hz: period = 8 samples = 1.0 ms
+f0 = 1100 Hz: period = 80 samples = 10.0 ms
+
+========== Q9: common audio bandwidth ==========
+ResearcherA.wav: fp = 7200 Hz, retained energy = 99.03429 %
+ResearcherB.wav: fp = 6800 Hz, retained energy = 99.15848 %
+Selected common fp (Q9) = 7200 Hz
+
+Q9 energy removed from the 15 s Researcher B excerpt:
+  Cutoff 3400 Hz: energy removed = 5.714 %
+  Cutoff 5000 Hz: energy removed = 3.684 %
+  Cutoff 7200 Hz: energy removed = 0.363 %
+
+========== Q10: ASR without anti-aliasing filter ==========
+fs =  8000 Hz | A: ASR =  -11.20 dB, E(fs/2) = 0.929528 | B: ASR =  -14.69 dB, E(fs/2) = 0.967161
+fs = 12000 Hz | A: ASR =  -13.60 dB, E(fs/2) = 0.958171 | B: ASR =  -17.58 dB, E(fs/2) = 0.982835
+fs = 16000 Hz | A: ASR =  -31.30 dB, E(fs/2) = 0.999260 | B: ASR =  -43.92 dB, E(fs/2) = 0.999959
+fs = 24000 Hz | A: ASR =  -68.22 dB, E(fs/2) = 1.000000 | B: ASR =  -64.80 dB, E(fs/2) = 1.000000
+Researcher B energy: fine grid = 1.866578e-02, 8 kHz samples = 1.866589e-02, difference = 0.0006 %
+
+========== Q11: minimum filter orders ==========
+
+fp = 7200 Hz
+  fs (kHz) | Butterworth | Elliptic
+         8 |           - |        -
+        12 |           - |        -
+        16 |          27 |        5
+        24 |           7 |        4
+
+fp = 3400 Hz
+  fs (kHz) | Butterworth | Elliptic
+         8 |          18 |        5
+        12 |           6 |        3
+        16 |           4 |        3
+        24 |           3 |        3
+
+fs = 16 kHz, fp = 7200 Hz: Butterworth order 27 (14 sections), elliptic order 5 (3 sections)
+
+========== Q12: ASR with elliptic anti-aliasing filter ==========
+8 kHz, 3.4 kHz (telephone) | fp = 3400 Hz, fst = 4600 Hz, elliptic order = 5 (3 SOS)
+  Researcher A: Q10 = -11.20 dB -> Q12 = -55.51 dB (change = -44.31 dB)
+  Researcher B: Q10 = -14.69 dB -> Q12 = -56.76 dB (change = -42.07 dB)
+16 kHz, Q9 band | fp = 7200 Hz, fst = 8800 Hz, elliptic order = 5 (3 SOS)
+  Researcher A: Q10 = -31.30 dB -> Q12 = -53.75 dB (change = -22.44 dB)
+  Researcher B: Q10 = -43.92 dB -> Q12 = -62.68 dB (change = -18.75 dB)
+24 kHz, Q9 band | fp = 7200 Hz, fst = 16800 Hz, elliptic order = 4 (2 SOS)
+  Researcher A: Q10 = -68.22 dB -> Q12 = -110.08 dB (change = -41.86 dB)
+  Researcher B: Q10 = -64.80 dB -> Q12 = -105.82 dB (change = -41.02 dB)
+
+===== Q13: fs = 16 kHz (OSR = 12) =====
+elliptic order 5, 3 sections
+droop at fp = 7200 Hz:  theory 20log10|sinc(fp/fs)| = -3.11 dB   (measured -2.99 dB)
+first image band 8800..23200 Hz relative to 0..fp:  hold only = -17.1 dB,  with reconstruction filter = -59.4 dB
+
+===== Q13: fs = 24 kHz (OSR = 8) =====
+elliptic order 4, 2 sections
+droop at fp = 7200 Hz:  theory 20log10|sinc(fp/fs)| = -1.33 dB   (measured -1.27 dB)
+first image band 16800..31200 Hz relative to 0..fp:  hold only = -19.7 dB,  with reconstruction filter = -64.0 dB
+
+   fs      droop@fp   image band (hold)   image band (filtered)
+16000 Hz   -3.11 dB      -17.1 dB           -59.4 dB
+24000 Hz   -1.33 dB      -19.7 dB           -64.0 dB
+
+========== Q14: converter chain delay at 1 kHz ==========
+
+fs = 8 kHz, fp = 3.4 kHz
+  butter order 18 | one filter 0.5261 ms | hold 0.0625 ms | chain (2 filters + hold) 1.1147 ms
+  ellip  order  5 | one filter 0.1333 ms | hold 0.0625 ms | chain (2 filters + hold) 0.3291 ms
+
+fs = 16 kHz, fp = 7.2 kHz
+  butter order 27 | one filter 0.3687 ms | hold 0.0312 ms | chain (2 filters + hold) 0.7686 ms
+  ellip  order  5 | one filter 0.0705 ms | hold 0.0312 ms | chain (2 filters + hold) 0.1723 ms
+
+fs = 24 kHz, fp = 7.2 kHz
+  butter order  7 | one filter 0.0805 ms | hold 0.0208 ms | chain (2 filters + hold) 0.1818 ms
+  ellip  order  4 | one filter 0.0528 ms | hold 0.0208 ms | chain (2 filters + hold) 0.1264 ms
+
+========== Q15: AGC and resolution ==========
+
+SNR (dB); rows: p, columns: BA = [8 10 12 14 16]
+p = 0.1     G = 16.3056      4.87    4.88    4.89    4.89    4.89
+p = 0.01    G = 5.4678      13.26   13.31   13.32   13.32   13.32
+p = 0.001   G = 3.0094      22.14   22.32   22.35   22.35   22.35
+p = 0.0001  G = 1.9891      30.29   32.24   32.44   32.46   32.47
+p = 1e-05   G = 1.4855      32.00   41.80   45.79   46.40   46.45
+p = 1e-06   G = 1.2864      30.95   42.37   51.92   56.70   57.32
+p = 0       G = 1.1651      30.13   41.70   52.66   64.16   75.72
+
+Best p for every BA:
+  BA =  8: best p = 1e-05   (SNR = 32.00 dB)
+  BA = 10: best p = 1e-06   (SNR = 42.37 dB)
+  BA = 12: best p = 0       (SNR = 52.66 dB)
+  BA = 14: best p = 0       (SNR = 64.16 dB)
+  BA = 16: best p = 0       (SNR = 75.72 dB)
+
+Chosen p = 0 (G = 1.1651);  minimum BA with SNR >= 60 dB: 14 bits (SNR = 64.16 dB)
+Minimum BD with SNR >= 60 dB: 14 bits (SNR = 64.16 dB)
+
+4-bit error: correlation with the signal = -0.098, error power = -7.0 dB re signal
+
+===== Q15 summary =====
+p = 0, G = 1.1651, BA = 14 bits, BD = 14 bits
+
+========== Q16: three-configuration comparison ==========
+
+Q16 SUMMARY 1: AUDIO BAND AND FILTER
+Configuration      fs (kHz) fp (kHz) Energy A (%) Energy B (%) Ellip order
+--------------------------------------------------------------------------------
+Telephone               8.0      3.4      92.64%      95.72%          5
+16 kHz Q9 band         16.0      7.2      99.03%      99.67%          5
+24 kHz Q9 band         24.0      7.2      99.03%      99.67%          4
+
+Q16 SUMMARY 2: ECHO PERFORMANCE
+Configuration        Delay (ms)   ASR A (dB)   ASR B (dB)
+-----------------------------------------------------------
+Telephone                 0.329       -55.51       -56.76
+16 kHz Q9 band            0.172       -53.75       -62.68
+24 kHz Q9 band            0.126      -110.08      -105.82
+
+Q16 SUMMARY 3: DATA RATE AND ECHO-CANCELLER COST
+Configuration      Data rate (kbit/s)         Taps     Mults/s (M)
+------------------------------------------------------------------
+Telephone                    112.0          512           4.096
+16 kHz Q9 band               224.0         1024          16.384
+24 kHz Q9 band               336.0         1536          36.864
+
+Saved Q16 comparison table to:
+D:\Signals project\signals_project\results\Q16_comparison.csv
+Data rate uses the Q15-selected BA = 14 bits/sample.
+Q15 choice: p = 0, BA = 14 bits, BD = 14 bits.
+Phase 2 baseline specified by the handout: fs = 16 kHz, fp = 7.2 kHz, p = 0, BA = BD = 14.
+All results of phase 1 are in: D:\Signals project\signals_project\results
