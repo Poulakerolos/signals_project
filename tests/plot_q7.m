@@ -6,18 +6,29 @@ addpath(fullfile(fileparts(fileparts(mfilename('fullpath'))), 'functions'));
 sos = [0.5 0.5 0 1 0 0];                               % two-point average filter
 
 %% ================= Figure 1: the DAC =================
-x   = [1; -0.5; 0.25];                                 % samples at fs
+
+x   = [1; -0.5; 0.25];
 OSR = 3;
+
 [xc, xs, xq] = dac_model(x, OSR, sos, Inf, 1);
 
-m = 1:length(xs);                                      % fine-grid index
+m = 1:length(xs);
+
 figure;
-plot(m, xs, 'b-o', 'LineWidth', 1.5); hold on;         % zero-order hold (staircase)
-plot(m, xc, 'g-s', 'LineWidth', 1.5);                  % after the reconstruction filter
-stem(1:OSR:length(xs), xq, 'r', 'LineWidth', 2);       % the samples x[n]
+
+stairs(m, xs, 'b-o', 'LineWidth', 1.5);
+hold on;
+
+plot(m, xc, 'g-s', 'LineWidth', 1.5);
+
+stem(1:OSR:length(xs), xq, 'r', 'LineWidth', 2);
+
 grid on;
-xlabel('Fine-grid index'); ylabel('Amplitude');
+xlabel('Fine-grid index');
+ylabel('Amplitude');
+
 title('DAC: samples (red), hold staircase (blue), after filter (green)');
+
 legend('hold output x_s', 'filter output x_c', 'samples x_q');
 
 %% ================= Figure 2: the ADC =================

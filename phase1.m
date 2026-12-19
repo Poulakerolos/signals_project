@@ -1,10 +1,21 @@
 % Phase 1: Questions 7-16
 % Integrated script for the Phase 1 questions.
 % Run this script from the project root, where the functions and data folders are located.
+% Everything this script prints is copied to results/phase1_log.txt, every figure and audio
+% file is saved in results/, the tables are saved as .csv and the key numbers in results/phase1_results.mat.
+% If the script stops with an error, type "diary off" in the Command Window to close the log.
 clear;
 close all;
 clc;
 addpath(fullfile(fileparts(mfilename('fullpath')), 'functions'));
+
+% ---- results folder, log file and a structure R for the key numbers ----
+resDir  = fileparts(results_file('dummy.txt'));
+if ~exist(resDir, 'dir'), mkdir(resDir); end
+logFile = results_file('phase1_log.txt');
+if exist(logFile, 'file'), delete(logFile); end
+diary(logFile);                                % copy of the Command Window output
+R = struct();
 
 %% Q7: Verification of the ADC, DAC and AGC models
 % Compare the model outputs with the expected values in the supplied test vectors.
@@ -88,6 +99,7 @@ for ftest = [1000 1100]
     fprintf('f0 = %d Hz: period = %d samples = %.1f ms\n', ...
             ftest, Nper, Nper/fs*1e3);
 end
+R.aliasFreq = alias_freq;
 listenQ8 = false;                 % Set to true to play the five sampled tones.
 if listenQ8
     for k = 1:length(f0)
@@ -139,6 +151,7 @@ for iv = 1:2
 end
 fp = max(fpVoice);                 % Use one common passband edge that meets the requirement for both voices.
 fprintf('Selected common fp (Q9) = %g Hz\n', fp);
+R.fpVoice = fpVoice;  R.fp = fp;  R.frac99 = frac99;
 
 % --- Store the energy fractions needed for the Q16 configuration comparison ---
 fpListQ16 = [3400 fp fp];
@@ -162,12 +175,14 @@ i2 = round(137*Fa);
 B_orig = sc(i1:i2);
 cuts = [3400 5000 fp];
 Bf = cell(1,3);
+lostQ9 = zeros(1,3);
 fprintf('\nQ9 energy removed from the 15 s Researcher B excerpt:\n');
 for k = 1:3
     Bf{k} = brickwall_lp(B_orig, Fa, cuts(k));
-    lost = 100*(1 - sum(Bf{k}.^2)/sum(B_orig.^2));
-    fprintf('  Cutoff %g Hz: energy removed = %.3f %%\n', cuts(k), lost);
+    lostQ9(k) = 100*(1 - sum(Bf{k}.^2)/sum(B_orig.^2));
+    fprintf('  Cutoff %g Hz: energy removed = %.3f %%\n', cuts(k), lostQ9(k));
 end
+R.cutsQ9 = cuts;  R.lostQ9 = lostQ9;
 B_orig_48k = adc_model(B_orig, Fa/fr, [], Inf, 1);
 audiowrite(results_file('Q9_B_original.wav'), B_orig_48k/max(abs(B_orig_48k)), fr);
 for k = 1:3
@@ -204,6 +219,10 @@ for k = 1:numel(fsListQ10)
     fprintf('fs = %5d Hz | A: ASR = %7.2f dB, E(fs/2) = %.6f | B: ASR = %7.2f dB, E(fs/2) = %.6f\n', ...
             fsTest, asr10_A(k), Ebelow10_A(k), asr10_B(k), Ebelow10_B(k));
 end
+T10 = table(fsListQ10(:)/1000, asr10_A(:), Ebelow10_A(:), asr10_B(:), Ebelow10_B(:), ...
+    'VariableNames', {'fs_kHz','ASR_A_dB','E_below_A','ASR_B_dB','E_below_B'});
+writetable(T10, results_file('Q10_asr.csv'));
+R.fsListQ10 = fsListQ10;  R.asr10_A = asr10_A;  R.asr10_B = asr10_B;
 
 % Compare the mean-square energy of Researcher B on the fine grid and after 8 kHz sampling.
 sc_8k = adc_model(sc, Fa/8000, [], Inf, 1);
@@ -212,6 +231,7 @@ E_sc_8k = sum(sc_8k.^2)/8000;
 rel_diff_E = abs(E_sc_8k-E_sc_cont)/E_sc_cont*100;
 fprintf('Researcher B energy: fine grid = %.6e, 8 kHz samples = %.6e, difference = %.4f %%\n', ...
         E_sc_cont, E_sc_8k, rel_diff_E);
+R.E_sc_cont = E_sc_cont;  R.E_sc_8k = E_sc_8k;  R.relDiffE = rel_diff_E;
 
 % Save an 8 kHz listening excerpt obtained without anti-aliasing filtering.
 B8 = adc_model(sc(i1:i2), Fa/8000, [], Inf, 1);
@@ -223,11 +243,13 @@ end
 clear sc_8k B8;
 
 %% Q11: Design Butterworth and elliptic low-pass filters for the candidate sampling frequencies
+fprintf('\n========== Q11: minimum filter orders ==========\n');
 Fa = 192000;
 % Use the common passband edge calculated in Q9.
 fsList = [8 12 16 24] * 1000;
 fpList = [fp 3400];
 types  = {'butter', 'ellip'};
+ordQ11 = nan(numel(fsList), 4);    % columns: butter fp, ellip fp, butter 3.4k, ellip 3.4k (NaN = dash)
 
 for j = 1:2
     fprintf('\nfp = %d Hz\n  fs (kHz) | Butterworth | Elliptic\n', fpList(j));
@@ -238,16 +260,23 @@ for j = 1:2
             for t = 1:2
                 [~, n] = design_lowpass(types{t}, fpList(j), fst, Fa);
                 s{t} = sprintf('%d', n);
+                ordQ11(i, 2*(j-1)+t) = n;
             end
         end
         fprintf('  %8g | %11s | %8s\n', fsList(i)/1000, s{1}, s{2});
     end
 end
+T11 = array2table([fsList(:)/1000 ordQ11], 'VariableNames', ...
+      {'fs_kHz','Butter_fpQ9','Ellip_fpQ9','Butter_3k4','Ellip_3k4'});
+writetable(T11, results_file('Q11_orders.csv'));
+R.ordQ11 = ordQ11;
 
 %% ---------------- Frequency responses for the 16 kHz configuration ----------------
 fs = 16000;  fst = fs - fp;  f = (0:5:24000)';
 [sosB, nB] = design_lowpass('butter', fp, fst, Fa);
 [sosE, nE] = design_lowpass('ellip',  fp, fst, Fa);
+fprintf('\nfs = 16 kHz, fp = %d Hz: Butterworth order %d (%d sections), elliptic order %d (%d sections)\n', ...
+        fp, nB, size(sosB,1), nE, size(sosE,1));
 dbB = 20*log10(abs(sos_response(sosB, f, Fa)) + eps);
 dbE = 20*log10(abs(sos_response(sosE, f, Fa)) + eps);
 
@@ -269,6 +298,7 @@ title('Zoom of the passband, 0 to fp');
 theme(gcf, "light")
 
 saveas(gcf, results_file('Q11_responses.png'));
+R.orderB16 = nB;  R.orderE16 = nE;
 
 %% Q12: Calculate the alias-to-signal ratio after elliptic anti-aliasing filtering
 % Evaluate the three configurations and compare their ASR values with the unfiltered results from Q10.
@@ -308,6 +338,15 @@ for c = 1:3
             asr10_B(i10), asr12_B(c), asr12_B(c)-asr10_B(i10));
 end
 
+% Save the Q12 table (with the Q10 values next to it for comparison).
+[~, ix] = ismember(fsListQ12, fsListQ10);
+T12 = table(labelsQ12(:), fsListQ12(:)/1000, fpListQ12(:), fsListQ12(:)-fpListQ12(:), ...
+    nEllipQ12(:), sectionsQ12(:), asr10_A(ix)', asr12_A(:), asr10_B(ix)', asr12_B(:), ...
+    'VariableNames', {'Config','fs_kHz','fp_Hz','fst_Hz','EllipOrder','Sections', ...
+                      'ASR_A_Q10','ASR_A_Q12','ASR_B_Q10','ASR_B_Q12'});
+writetable(T12, results_file('Q12_asr.csv'));
+R.asr12_A = asr12_A;  R.asr12_B = asr12_B;  R.nEllipQ12 = nEllipQ12;
+
 % Save a 15 second excerpt of Researcher B for the fine-grid signal and each Q12 configuration.
 Bex_fine = sc(i1:i2);
 Bfine_48k = adc_model(Bex_fine, Fa/fr, [], Inf, 1);
@@ -344,7 +383,7 @@ res = struct();
 for c = 1:numel(fsList)
     fs  = fsList(c);
     OSR = Fa / fs;
-    fprintf('\n===== fs = %d kHz (OSR = %d) =====\n', fs/1000, OSR);
+    fprintf('\n===== Q13: fs = %d kHz (OSR = %d) =====\n', fs/1000, OSR);
 
     % --- Design the elliptic anti-aliasing and reconstruction filters ---
     [sos, n] = design_lowpass('ellip', fp, fs - fp, Fa);
@@ -374,7 +413,8 @@ for c = 1:numel(fsList)
     fprintf('droop at fp = %.0f Hz:  theory 20log10|sinc(fp/fs)| = %.2f dB   (measured %.2f dB)\n', fp, droopTheory, droopMeas);
     fprintf('first image band %d..%d Hz relative to 0..fp:  hold only = %.1f dB,  with reconstruction filter = %.1f dB\n', ...
             fs-fp, fs+fp, imgHold, imgFilt);
-    res(c).fs = fs;  res(c).droop = droopTheory;  res(c).imgHold = imgHold;  res(c).imgFilt = imgFilt;
+    res(c).fs = fs;  res(c).droop = droopTheory;  res(c).droopMeas = droopMeas;
+    res(c).imgHold = imgHold;  res(c).imgFilt = imgFilt;
 
     % --- Plot the PSDs together with the theoretical sinc-squared response ---
     dB     = @(P) 10*log10(P + 1e-30);
@@ -414,6 +454,8 @@ fprintf('\n   fs      droop@fp   image band (hold)   image band (filtered)\n');
 for c = 1:numel(res)
     fprintf('%5d Hz  %6.2f dB   %8.1f dB        %8.1f dB\n', res(c).fs, res(c).droop, res(c).imgHold, res(c).imgFilt);
 end
+writetable(struct2table(res), results_file('Q13_summary.csv'));
+R.res13 = res;
 
 % --- Optional playback of the four DAC output examples ---
 if listenQ13
@@ -465,6 +507,11 @@ for i = 1:size(cfg14,1)
     end
 end
 
+T14 = table(cfg14(:,1)/1000, squeeze(D(:,1,3)), squeeze(D(:,2,3)), ...
+    'VariableNames', {'fs_kHz','Butter_chain_ms','Ellip_chain_ms'});
+writetable(T14, results_file('Q14_delay.csv'));
+R.D14 = D;
+
 figure;
 bar(D(:,:,3)); grid on;
 set(gca, 'XTickLabel', {'8 kHz','16 kHz','24 kHz'});
@@ -508,6 +555,10 @@ for ip = 1:numel(pList)
     fprintf('p = %-7g G = %-8.4f ', pList(ip), Gp(ip));
     fprintf('%8.2f', SNR(ip,:));  fprintf('\n');
 end
+T15 = array2table([pList(:) Gp(:) SNR], 'VariableNames', ...
+    [{'p','G'} cellstr(strcat("BA", string(BList)))]);
+writetable(T15, results_file('Q15_snr.csv'));
+R.pList = pList;  R.BList = BList;  R.SNR = SNR;
 
 % --- Plot SNR against the clipped fraction for each ADC bit depth ---
 pPlot = pList;  pPlot(pPlot == 0) = 1e-7;
@@ -549,6 +600,8 @@ xlabel('B_A (bits)'); ylabel('SNR (dB)');
 title(sprintf('SNR against B_A for p = %g', pChosen));
 legend('measured (clipping + quantisation)', '6.02 B_A + 1.76 dB', '60 dB', 'Location', 'northwest');
 saveas(gcf, results_file('Q15_SNR_vs_BA.png'));
+writetable(table(BAll(:), SNRb(:), 6.02*BAll(:) + 1.76, 'VariableNames', {'BA','SNR_dB','Ideal_dB'}), ...
+           results_file('Q15_SNR_vs_BA.csv'));
 
 % --- Determine the minimum DAC bit depth using the same quantiser model ---
 SNRd = zeros(size(BAll));
@@ -596,6 +649,7 @@ end
 
 fprintf('\n4-bit error: correlation with the signal = %.3f, error power = %.1f dB re signal\n', ...
         rho, 10*log10(sum(e4.^2)/sum(xe.^2)));
+R.rho4bit = rho;
 [fq, Pe] = psd_welch(e4, fs, 1024);
 [~,  Ps] = psd_welch(xe, fs, 1024);
 figure; hold on; grid on;
@@ -608,6 +662,7 @@ saveas(gcf, results_file('Q15_4bit_error_psd.png'));
 %% ---------------- Q15 summary ----------------
 fprintf('\n===== Q15 summary =====\n');
 fprintf('p = %g, G = %.4f, BA = %d bits, BD = %d bits\n', pChosen, GChosen, BA, BD);
+R.pChosen = pChosen;  R.GChosen = GChosen;  R.BA = BA;  R.BD = BD;
 
 %% Q16: Compare the three system configurations
 % Assemble the Phase 1 results required for the configuration comparison.
@@ -683,3 +738,9 @@ fprintf('\nSaved Q16 comparison table to:\n%s\n', outCsv);
 fprintf('Data rate uses the Q15-selected BA = %d bits/sample.\n', BA_Q15);
 fprintf('Q15 choice: p = %g, BA = %d bits, BD = %d bits.\n', pChosen, BA_Q15, BD);
 fprintf('Phase 2 baseline specified by the handout: fs = 16 kHz, fp = 7.2 kHz, p = 0, BA = BD = 14.\n');
+R.Q16 = Q16;
+
+%% ---------------- save the key numbers and close the log ----------------
+save(results_file('phase1_results.mat'), 'R');
+fprintf('All results of phase 1 are in: %s\n', resDir);
+diary off;

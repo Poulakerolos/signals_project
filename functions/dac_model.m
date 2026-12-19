@@ -6,8 +6,8 @@ function [xc, xs, xq] = dac_model(x, OSR, rec, B, G)
 %   B   : number of bits (Inf = no quantiser)
 %   G   : AGC gain
 %
-%   xq : samples that are really converted (quantised)
-%   xs : zero-order-hold staircase on the fine grid
+%   xq : samples that are really converted (quantised)grid
+%   xs : zero-order-hold staircase on the fine 
 %   xc : output of the reconstruction filter (= xs if rec = [])
 
     x = x(:);
