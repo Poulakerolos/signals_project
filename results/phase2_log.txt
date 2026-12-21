@@ -1,0 +1,72 @@
+
+========== Q17: the paths of the room ==========
+Number of paths: 804
+Direct path: 1.4577 ms = 23.32 sampling periods (fs = 16 kHz) = 280 grid points (gain 1.00)
+
+========== Q18: listening to the room ==========
+Two paths,   1 ms: ripple spacing 1/d = 1000.00 Hz, |Hc| between 0.30 and 1.70
+Two paths,  30 ms: ripple spacing 1/d = 33.33 Hz, |Hc| between 0.30 and 1.70
+Two paths, 300 ms: ripple spacing 1/d = 3.33 Hz, |Hc| between 0.30 and 1.70
+
+========== Q19: frequency response of the room ==========
+Largest difference between the formula and the DFT of hc up to fs/2: 23.401 dB
+Highest peak below fp = 7200 Hz: |Hc| = 3.768 (11.52 dB) at f = 3295.9 Hz
+
+Notches of the two-path room (theory: f = (k+1/2)/d, |Hc| = 1 - 0.7 = 0.3)
+   theory (Hz)   measured (Hz)   |Hc| measured
+       500.0          500.2       0.3000
+      1500.0         1500.0       0.3000
+      2500.0         2499.8       0.3000
+      3500.0         3500.2       0.3000
+      4500.0         4500.0       0.3000
+      5500.0         5499.8       0.3000
+      6500.0         6500.2       0.3000
+      7500.0         7500.0       0.3000
+
+========== Q20: 1 kHz cosine through the room ==========
+Measured amplitude = 1.2015, phase = 159.53 deg
+Hc(f0), exact delays : |Hc| = 1.2094, phase = 159.75 deg
+Hc(f0), grid delays  : |Hc| = 1.2015, phase = 159.53 deg
+
+========== Q21: 500 Hz square wave through the two-path room ==========
+  k   f (Hz)   in: theory  measured   |Hc|   out: theory  measured
+  1     500      1.2732    1.2733   0.300      0.3820    0.3820
+  3    1500      0.4244    0.4245   0.300      0.1273    0.1273
+  5    2500      0.2546    0.2547   0.300      0.0764    0.0764
+  7    3500      0.1819    0.1820   0.300      0.0546    0.0546
+  9    4500      0.1415    0.1416   0.300      0.0424    0.0425
+
+========== Q22: talker echo ==========
+Room factor k = 0.3973
+GD = 1.0182, GA = 1.7889
+ERL with converters: 6.00 dB
+Echo return loss for the voice = 5.48 dB
+
+========== Q23: howling ==========
+first growing step: -2.0 dB
+gcrit = -2.38 dB (+-0.25)  (g = 0.761)
+Q19 peak: 3295.9 Hz, |Hc| = 3.768  ->  predicted gcrit = -3.50 dB
+growing tone at 845.7 Hz (Q19 peak 3295.9 Hz)
+growth rate at gcrit+1 dB: 11.0 dB/s (expected about 10 dB/s per dB above gcrit)
+
+========== Q23 checks ==========
+Top peaks of |Hc| below fp (unscaled room):
+   f (Hz)    |Hc|    dB    predicted gcrit (dB)
+    3295.9   3.768  11.52     -3.50
+    4141.8   3.702  11.37     -3.35
+    1303.7   3.696  11.36     -3.34
+     845.9   3.618  11.17     -3.15
+    6742.7   3.587  11.09     -3.08
+    5411.1   3.394  10.62     -2.60
+    6679.0   3.252  10.24     -2.23
+     153.1   3.217  10.15     -2.13
+    2212.6   3.217  10.15     -2.13
+    5837.4   3.183  10.06     -2.04
+    2144.5   3.180  10.05     -2.03
+    1701.4   3.178  10.04     -2.03
+Max |Hc| within 845.7 +- 10 Hz: 3.618 (11.17 dB); implied gcrit = -3.15 dB (simulation: -2.38 dB)
+Loop model (magnitude + phase): gcrit = -2.68 dB at 845.6 Hz  (simulation: -2.38 dB at 845.7 Hz)
+Block-loop check: max |howl_sim - direct loop| = 1.33e-15 (expected < 1e-10)
+Converter chain gain at 845.6 Hz: -0.47 dB (expected about -0.5 dB)
+
+All results of phase 2 are in: D:\Signals project\signals_project\results

@@ -264,33 +264,39 @@ function g = analog_response(f, P, tG, a, fs, Fa, gridHold)
     end
 end
 
-%% ================= Q28: channel zeros and notches =================
-% ---- 1) Baseline settings
+% phase3_q28_q30.m  -  Phase 3, Q28 to Q30 (self-contained)
+% Project layout:  phase3_q28_q30.m, functions/, data/room_A.txt, results/
+% Run it from any folder. Needs: sound_system, design_lowpass, agc_gain in functions/.
+
+clear; close all; clc;
+root = fileparts(mfilename('fullpath'));
+addpath(fullfile(root, 'functions'));
+if ~exist(fullfile(root, 'results'), 'dir'), mkdir(fullfile(root, 'results')); end
+
+% ---- baseline settings (shared by Q28, Q29, Q30)
 fs = 16000;  Fa = 192000;  OSR = Fa/fs;  fp = 7200;
 [sos, ~] = design_lowpass('ellip', fp, fs-fp, Fa);
 P0.OSR = OSR;  P0.rec = sos;  P0.aa = sos;
 P0.BD = Inf;   P0.BA = Inf;   P0.GD = 1;  P0.GA = 1;
 
-% ---- 2) Two-path room response on the fine grid
+%% ================= Q28: channel zeros and notches =================
+% two-path room (gains 1 and 0.7, spacing 1 ms) on the fine grid
 hc2 = accumarray(round([0; 0.001]*Fa) + 1, [1; 0.7]);
 
-% ---- 3) Measure h using a 40-tap impulse response
+% 40-tap channel from a digital impulse
 N  = 40;
 d  = sound_system([1; zeros(N-1,1)], hc2, [], 0, P0);
 h  = d(1:N);
 
-% ---- 4) Calculate the zeros
-z  = roots(h);
+z  = roots(h);                          % zeros of the 40-tap h[n]
 
-% ---- 5) Relate the zeros to the notches
-fz     = angle(z) * fs/(2*pi);          % Frequency of each zero (Hz)
-near   = abs(z) > 0.8 & fz > 0;         % Zeros close to the unit circle with positive frequency
+fz     = angle(z) * fs/(2*pi);          % frequency of each zero (Hz)
+near   = abs(z) > 0.8 & fz > 0;         % zeros close to the unit circle, positive frequency
 [fzs, i] = sort(fz(near));  rz = abs(z(near));  rz = rz(i);
-fprintf('theory radius = %.4f\n', 0.7^(1/16));
-disp([fzs, rz]);                        % Frequency, radius
-disp(((0:7)'+0.5)/0.001);               % Notch frequencies from Q19: 500, 1500, ...
+fprintf('Q28: theory radius = %.4f\n', 0.7^(1/16));
+disp([fzs, rz]);                        % frequency (Hz), radius
+disp(((0:7)'+0.5)/0.001);               % notch frequencies of Q19: 500, 1500, ...
 
-% ---- 6) Plot the zeros
 figure; hold on; grid on; axis equal;
 th = linspace(0, 2*pi, 400);
 plot(cos(th), sin(th), 'k:');
@@ -298,43 +304,35 @@ plot(real(z), imag(z), 'bx');
 plot(0, 0, 'r+');
 xlabel('Real part'); ylabel('Imaginary part');
 title('Zeros of the 40-tap channel');
-legend('unit circle','zeros','poles (z = 0)');
+legend('unit circle', 'zeros', 'poles (z = 0)');
+saveas(gcf, fullfile(root, 'results', 'Q28_zeros.png'));
 
-%% ===== Q29: ERL, AGC, noise (Octave) =====
-clear; clc;
-pkg load signal
-
-% ---- 1) Baseline configuration (without quantisers)
-fs = 16000;  Fa = 192000;  OSR = Fa/fs;  fp = 7200;
-[sos, ~] = design_lowpass('ellip', fp, fs-fp, Fa);
-P0.OSR = OSR;  P0.rec = sos;  P0.aa = sos;
-P0.BD = Inf;   P0.BA = Inf;   P0.GD = 1;  P0.GA = 1;
-
-% ---- 2) Original room response on the fine grid
-R   = load('room_A.txt');
+%% ================= Q29: ERL, AGC, noise =================
+% original room (the file is in the data folder)
+R   = load(fullfile(root, 'data', 'room_A.txt'));
 tau = R(:,1);  a = R(:,2);
 hcA = accumarray(round(tau*Fa) + 1, a);
 
-% ---- 3) Scaling factor k for an ERL of 6 dB
+% scaling factor k for an ERL of 6 dB
 rng(1);
 w  = randn(32000,1);  w = 0.25*w/sqrt(mean(w.^2));
 sk = 1001:length(w);
 d0 = sound_system(w, hcA, [], 0, P0);  d0 = d0(1:length(w));
 k  = 10^(-6/20) * sqrt(mean(w(sk).^2)/mean(d0(sk).^2));
 hcs = k*hcA;
-fprintf('k = %.4f\n', k);
+fprintf('\nQ29: k = %.4f\n', k);
 
-% ---- 4) Calculate ERL from the impulse response h
+% ERL from the impulse response h
 Nh = 4096;
 d  = sound_system([1; zeros(Nh-1,1)], hcs, [], 0, P0);
 h  = d(1:Nh);
 fprintf('||h|| = %.4f, ERL = %.2f dB\n', norm(h), -20*log10(norm(h)));
 
-% ---- 5) Measure ERL directly
+% ERL measured directly
 d1 = sound_system(w, hcs, [], 0, P0);  d1 = d1(1:length(w));
 fprintf('ERL measured = %.2f dB\n', 10*log10(mean(w(sk).^2)/mean(d1(sk).^2)));
 
-% ---- 6) GD and GA and their effect on h
+% GD, GA and their effect on h
 GD = agc_gain(w, 0);   GA = agc_gain(d1, 0);
 fprintf('GD = %.4f, GA = %.4f\n', GD, GA);
 
@@ -346,7 +344,7 @@ P2 = P1;  P2.BD = 14;  P2.BA = 14;
 dq = sound_system(w, hcs, [], 0, P2);  dq = dq(1:length(w));
 fprintf('ERL with 14-bit quantisers = %.2f dB\n', 10*log10(mean(w(sk).^2)/mean(dq(sk).^2)));
 
-% ---- 7) Calculate sigma_v for an ENR of 30 dB
+% sigma_v for an ENR of 30 dB
 Py        = mean(d1(sk).^2);
 Pv_target = Py / 10^(30/10);
 rng(3);
@@ -355,7 +353,7 @@ Pv1     = mean(vt(2000:end).^2);
 sigma_v = sqrt(Pv_target / Pv1);
 fprintf('Py = %.4e, Pv target = %.4e, sigma_v = %.5f\n', Py, Pv_target, sigma_v);
 
-% ---- 8) Verify the ENR
+% verify the ENR
 rng(4);
 dn   = sound_system(w, hcs, [], sigma_v, P2);  dn = dn(1:length(w));
 dc   = sound_system(w, hcs, [], 0,       P2);  dc = dc(1:length(w));
@@ -363,26 +361,22 @@ vout = dn - dc;
 fprintf('verified ENR = %.2f dB\n', 10*log10(mean(dc(sk).^2)/mean(vout(sk).^2)));
 fprintf('ERL with noise = %.2f dB\n', 10*log10(mean(w(sk).^2)/mean(dn(sk).^2)));
 
-%% ===== Q30: oversampling ratio (Octave) =====
-% Reuse fs, fp, tau, a, k, w and sk calculated in Q29.
-% No need to reload room_A.txt or recalculate the ERL calibration factor k.
-
-% ---- 1) Calculate h for each Fa
+%% ================= Q30: oversampling ratio =================
+% uses fs, fp, tau, a, k from Q29 above
 Fl = [64 96 192 384 768]*1000;
 Nh = 1024;
 hF = zeros(Nh, numel(Fl));
 for i = 1:numel(Fl)
     Fi = Fl(i);  Oi = Fi/fs;
-    [sosi, ni] = design_lowpass('ellip', fp, fs-fp, Fi);     % Redesign the filter for the current fine-grid sampling rate
-    Pi.OSR = Oi;  Pi.rec = sosi;  Pi.aa = sosi;
-    Pi.BD = Inf;  Pi.BA = Inf;  Pi.GD = 1;  Pi.GA = 1;
-    hci = accumarray(round(tau*Fi)+1, k*a);                   % Room response on the new fine grid
+    [sosi, ni] = design_lowpass('ellip', fp, fs-fp, Fi);      % redesign the filter for this Fa
+    Pi = struct('OSR', Oi, 'rec', sosi, 'aa', sosi, 'BD', Inf, 'BA', Inf, 'GD', 1, 'GA', 1);
+    hci = accumarray(round(tau*Fi)+1, k*a);                   % room on the new fine grid
     di  = sound_system([1; zeros(Nh-1,1)], hci, [], 0, Pi);
     hF(:,i) = di(1:Nh);
     fprintf('Fa = %3d kHz, OSR = %2d, elliptic order = %d\n', Fi/1000, Oi, ni);
 end
 
-% ---- 3) Compare against the 768 kHz reference
+% compare with the 768 kHz reference
 href = hF(:, end);
 err  = zeros(1, numel(Fl)-1);
 fprintf('\n Fa(kHz)  OSR  error to 768 kHz (dB)  largest tap (ms)\n');
@@ -392,21 +386,21 @@ for i = 1:numel(Fl)-1
     fprintf(' %7d  %3d  %20.1f  %16.4f\n', Fl(i)/1000, Fl(i)/fs, err(i), (im-1)/fs*1000);
 end
 
-% ---- 4) Generate the plots
-tm = (0:Nh-1)'/fs*1000;
-cl = lines(4);
+tm  = (0:Nh-1)'/fs*1000;
+cl  = lines(4);
 leg = {'64 kHz','96 kHz','192 kHz','384 kHz'};
+out = @(name) fullfile(root, 'results', name);
 
-% (a) First 6 ms
+% (a) first 6 ms
 figure; hold on; grid on;
 plot(tm(1:100), href(1:100), 'k', 'LineWidth', 2);
 for i = 1:4, plot(tm(1:100), hF(1:100,i), '--', 'Color', cl(i,:)); end
 xlabel('Time (ms)'); ylabel('h[n]');
 title('First 6 ms of h[n] for different Fa');
 legend(['768 kHz', leg]);
-print -dpng -r200 Q30_a_h.png
+print(gcf, out('Q30_a_h.png'), '-dpng', '-r200');
 
-% (b) Zoom in on the direct sound
+% (b) zoom on the direct sound
 idx = 22:38;
 figure; hold on; grid on;
 plot(tm(idx), href(idx), 'k-o', 'LineWidth', 2);
@@ -414,20 +408,20 @@ for i = 1:4, plot(tm(idx), hF(idx,i), '--s', 'Color', cl(i,:)); end
 xlabel('Time (ms)'); ylabel('h[n]');
 title('Zoom on the direct sound');
 legend(['768 kHz', leg]);
-print -dpng -r200 Q30_b_zoom.png
+print(gcf, out('Q30_b_zoom.png'), '-dpng', '-r200');
 
-% (c) Difference from the reference
+% (c) difference from the reference
 figure; hold on; grid on;
 for i = 1:4, plot(tm(1:100), hF(1:100,i)-href(1:100), 'Color', cl(i,:), 'LineWidth', 1.2); end
 xlabel('Time (ms)'); ylabel('h_{Fa}[n] - h_{768}[n]');
 title('Difference to the 768 kHz reference');
 legend(leg);
-print -dpng -r200 Q30_c_diff.png
+print(gcf, out('Q30_c_diff.png'), '-dpng', '-r200');
 
-% (d) Error versus Fa
+% (d) error versus Fa
 figure;
 semilogx(Fl(1:4)/1000, err, 'o-', 'LineWidth', 1.5); grid on;
 set(gca, 'XTick', Fl(1:4)/1000);
 xlabel('Fa (kHz)'); ylabel('Error to 768 kHz (dB)');
 title('Relative error of h[n]');
-print -dpng -r200 Q30_d_error.png
+print(gcf, out('Q30_d_error.png'), '-dpng', '-r200');
